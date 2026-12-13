@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>せどり補助</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, sans-serif; margin: 0; padding: 16px; background: #f5f5f5; color: #222; }
+  h1 { font-size: 22px; }
+  #reader { width: 100%; min-height: 80px; margin: 12px 0; border-radius: 10px; overflow: hidden; background: #111; }
+  button, a.btn { display:block; width:100%; margin:8px 0; padding:15px; font-size:16px; text-align:center; border:0; border-radius:9px; background:#0071e3; color:#fff; text-decoration:none; }
+  button.sub, a.sub { background:#555; }
+  input { width:100%; padding:14px; font-size:18px; margin:5px 0 12px; border:1px solid #bbb; border-radius:8px; }
+  label { font-size:14px; color:#555; }
+  #msg { min-height:38px; padding:8px 0; font-size:14px; color:#444; }
+  .note { font-size:13px; color:#666; line-height:1.6; }
+</style>
+</head>
+<body>
+<h1>せどり補助ツール</h1>
+<div id="reader"></div>
+<button id="startBtn">📷 バーコードを読み取る</button>
+<button id="stopBtn" class="sub">カメラ停止</button>
+<div id="msg">「バーコードを読み取る」を押してください。</div>
+
+<label for="code">バーコード（ISBN / JAN）</label>
+<input id="code" inputmode="numeric" autocomplete="off" placeholder="読み取り結果、または手入力">
+
+<label for="asin">ASIN（ISBN-10）</label>
+<input id="asin" autocomplete="off" placeholder="ASIN">
+
+<a id="productBtn" class="btn" href="https://www.amazon.co.jp/" target="_blank" rel="noopener">Amazonの商品ページを開く</a>
+<a id="sellerBtn" class="btn sub" href="https://sellercentral.amazon.co.jp/" target="_blank" rel="noopener">セラーセントラルで商品検索</a>
+<button id="copyBtn" class="sub">ASINをコピー</button>
+
+<p class="note">※ iPhoneでカメラを使うには、SafariでHTTPSのページとして開く必要があります。Filesアプリ内のHTMLファイルを直接開いた場合、カメラが使えないことがあります。</p>
+
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let scanner = null;
+let scanning = false;
+
+function isbn13to10(code) {
+  if (!/^978\d{10}$/.test(code)) return null;
+  const body = code.slice(3, 12);
+  let sum = 0;
+  for (let i = 0; i < 9; i++) sum += Number(body[i]) * (10 - i);
+  const check = (11 - (sum % 11)) % 11;
+  return body + (check === 10 ? 'X' : String(check));
+}
+
+function updateLinks() {
+  const code = $('code').value.trim();
+  let asin = $('asin').value.trim();
+  if (!asin && code) {
+    const converted = isbn13to10(code);
+    if (converted) {
+      asin = converted;
+      $('asin').value = converted;
+    }
+  }
+  $('productBtn').href = asin
+    ? 'https://www.amazon.co.jp/dp/' + encodeURIComponent(asin)
+    : 'https://www.amazon.co.jp/s?k=' + encodeURIComponent(code);
+  const key = asin || code;
+  $('sellerBtn').href = 'https://sellercentral.amazon.co.jp/product-search/search?q=' + encodeURIComponent(key);
+}
+
+async function stopScan() {
+  if (scanner && scanning) {
+    try { await scanner.stop(); } catch (e) {}
+  }
+  if (scanner) {
+    try { await scanner.clear(); } catch (e) {}
+  }
+  scanning = false;
+}
+
+async function startScan() {
+  if (scanning) return;
+  if (!window.isSecureContext) {
+    $('msg').textContent = 'カメラを使うにはHTTPSのページで開いてください。HTMLファイルを直接開いている場合は、HTTPSで公開する必要があります。';
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    $('msg').textContent = 'このブラウザではカメラ機能を利用できません。Safariで開いてください。';
+    return;
+  }
+  if (!window.Html5Qrcode) {
+    $('msg').textContent = '読み取り機能を読み込めませんでした。インターネット接続を確認して再読み込みしてください。';
+    return;
+  }
+
+  scanner = new Html5Qrcode('reader');
+  $('msg').textContent = 'カメラを起動しています…';
+
+  try {
+    scanning = true;
+    await scanner.start(
+      { facingMode: 'environment' },
+      {
+        fps: 10,
+        qrbox: { width: 280, height: 140 },
+        formatsToSupport: [
+          Html5QrcodeSupportedFormats.EAN_13,
+          Html5QrcodeSupportedFormats.EAN_8,
+          Html5QrcodeSupportedFormats.UPC_A,
+          Html5QrcodeSupportedFormats.UPC_E
+        ]
+      },
+      async decodedText => {
+        if (!scanning) return;
+        $('code').value = decodedText;
+        $('asin').value = '';
+        updateLinks();
+        $('msg').textContent = '読み取り成功：' + decodedText;
+        await stopScan();
+      },
+      () => {}
+    );
+    $('msg').textContent = 'バーコードをカメラに映してください。';
+  } catch (e) {
+    scanning = false;
+    $('msg').textContent = 'カメラを起動できませんでした。Safariのカメラ許可とHTTPS接続を確認してください。';
+    try { await scanner.clear(); } catch (_) {}
+  }
+}
+
+$('code').addEventListener('input', () => { $('asin').value = ''; updateLinks(); });
+$('asin').addEventListener('input', updateLinks);
+$('startBtn').addEventListener('click', startScan);
+$('stopBtn').addEventListener('click', stopScan);
+$('copyBtn').addEventListener('click', async () => {
+  const value = $('asin').value.trim();
+  if (!value) { $('msg').textContent = 'コピーするASINがありません。'; return; }
+  try {
+    await navigator.clipboard.writeText(value);
+    $('msg').textContent = 'ASINをコピーしました。';
+  } catch (e) {
+    $('msg').textContent = 'コピーできませんでした。ASINを選択してコピーしてください。';
+  }
+});
+updateLinks();
+</script>
+</body>
+</html>
